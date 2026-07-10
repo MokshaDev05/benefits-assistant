@@ -1,6 +1,6 @@
 # Enterprise Multi-Agent Benefits Assistant
 
-Phase 1 MVP — a locally runnable vertical slice of an enterprise benefits assistant powered by LangGraph, FastAPI, and Google Gemini (optional).
+Phase 2 — a locally runnable enterprise benefits assistant powered by LangGraph, FastAPI, and Google Gemini (optional), with pluggable retrieval backed by either local keyword search or Google Cloud Agent Search.
 
 ---
 
@@ -13,7 +13,7 @@ Designed as a portfolio project to showcase:
 - LangGraph supervisor-and-specialist orchestration
 - Deterministic guardrails (authorization, PII masking, cross-employee access)
 - Pluggable model providers (Gemini or local fallback)
-- Pluggable retrieval backends (local keyword search or, later, Vertex AI Search)
+- Pluggable retrieval backends (local keyword search or Google Cloud Agent Search)
 - Structured observability for Cloud Logging / Cloud Monitoring (Phase 4)
 
 ---
@@ -52,8 +52,8 @@ Designed as a portfolio project to showcase:
   │ Tools:                │       │ Tools:                │
   │  get_employee_profile │       │  search_hr_policies   │
   │  get_direct_deposit   │       │                       │
-  │  get_recent_payroll.. │       │ Local keyword search  │
-  │  get_upcoming_pay_date│       │ (Phase 1)             │
+  │  get_recent_payroll.. │       │ LocalKeywordRetriever │
+  │  get_upcoming_pay_date│       │ or AgentSearchRetriever│
   └───────────────────────┘       └───────────────────────┘
               │                                 │
               └────────────────┬────────────────┘
@@ -72,7 +72,7 @@ Designed as a portfolio project to showcase:
 
 ---
 
-## Phase 1 Scope (Current)
+## Phase 2 Scope (Current)
 
 **What is implemented:**
 
@@ -80,24 +80,36 @@ Designed as a portfolio project to showcase:
 - LangGraph workflow with five nodes: context_validation, supervisor, payroll_specialist, policy_specialist, output_guardrail
 - Three mocked fictional employees with masked direct-deposit data
 - Five local Markdown policy documents covering direct deposit procedures
-- Local keyword-based policy retrieval (no Google Cloud required)
-- Deterministic guardrails: cross-employee access, full account number requests, PII masking
+- **Pluggable retrieval layer** — `PolicyRetriever` abstract interface with two implementations:
+  - `LocalKeywordRetriever` — reads local `.md` files; no Google Cloud required (default)
+  - `AgentSearchRetriever` — queries Google Cloud Agent Search (Discovery Engine) with extractive answers
+- Feature flag `USE_AGENT_SEARCH` selects the backend; factory falls back to local if initialization fails
+- Policy document ingestion script (`scripts/ingest_policies.py`) for uploading `.md` files to a data store
+- Deterministic guardrails: cross-employee access, full account number requests, PII masking, citation enforcement
 - Model provider abstraction: local fallback (default) and Gemini (optional)
 - In-memory LangGraph checkpointer for thread-scoped memory
 - Structured Python logging for all nodes, tools, and guardrail events
-- Full test suite (12+ tests) — all deterministic, no external API calls
+- Full test suite: **125 tests** across 10 files — all deterministic, no external API calls
 
 **What is mocked:**
 
 - Employee data (fictional employees, fictional banks)
 - Payroll status (static JSON, not a real payroll system)
-- Policy retrieval (local keyword matching, not Vertex AI Search)
 - Authentication (X-Employee-ID header, not IAP or JWT)
+
+**What requires manual GCP setup before Agent Search is active:**
+
+- A Google Cloud project with the Discovery Engine API enabled
+- An Agent Search data store and search app created in Agent Builder
+- IAM role `roles/discoveryengine.viewer` granted to the runtime identity
+- Policy documents uploaded via `scripts/ingest_policies.py`
+- `USE_AGENT_SEARCH=true` and the three `AGENT_SEARCH_*` variables set in `.env`
+
+See [`docs/gcp_setup.md`](docs/gcp_setup.md) for step-by-step instructions.
 
 **What is not production-ready:**
 
 - Authentication is development-only (see below)
-- Policy retrieval is not semantic and not grounded by a production search engine
 - No persistent checkpointer — in-memory state is lost on restart
 - No real audit logging to Cloud Logging
 - Gemini is optional and configured by environment variable
@@ -138,6 +150,47 @@ Key variables:
 | `GOOGLE_CLOUD_PROJECT` | _(empty)_ | Vertex AI project (optional) |
 | `GOOGLE_CLOUD_LOCATION` | `us-central1` | Vertex AI region |
 | `GEMINI_MODEL` | `gemini-2.0-flash` | Model name (when USE_GEMINI=true) |
+| `USE_AGENT_SEARCH` | `false` | Set to `true` to use Agent Search for policy retrieval |
+| `AGENT_SEARCH_PROJECT` | _(empty)_ | GCP project owning the data store |
+| `AGENT_SEARCH_ENGINE_ID` | _(empty)_ | Agent Builder app/engine ID |
+| `AGENT_SEARCH_LOCATION` | `global` | Data store region (`global` or a specific region) |
+
+---
+
+## Phase 2 — Agent Search Retrieval
+
+### How the feature flag works
+
+| `USE_AGENT_SEARCH` | Retrieval backend | GCP credentials required |
+|---|---|---|
+| `false` (default) | `LocalKeywordRetriever` — reads `data/policies/*.md` | No |
+| `true` | `AgentSearchRetriever` — queries Google Cloud Agent Search | Yes |
+
+If `USE_AGENT_SEARCH=true` but Agent Search fails to initialize (missing variables, bad credentials, SDK not reachable), the factory logs a warning and **automatically falls back to `LocalKeywordRetriever`**. The application never crashes on retriever initialization failure.
+
+### Ingesting policy documents
+
+Before Agent Search can serve queries, the five policy Markdown files must be uploaded to your data store.
+
+**Dry run — no GCP calls, no credentials needed:**
+
+```bash
+python scripts/ingest_policies.py --dry-run
+```
+
+**Real ingestion — requires ADC and the two env vars:**
+
+```bash
+AGENT_SEARCH_PROJECT=your-project-id \
+AGENT_SEARCH_ENGINE_ID=your-engine-id \
+python scripts/ingest_policies.py
+```
+
+Re-running the script updates existing documents; it does not create duplicates (INCREMENTAL reconciliation).
+
+### Full GCP setup
+
+For step-by-step instructions covering API enablement, data store creation, IAM roles, ADC configuration, ingestion, and verification, see **[docs/gcp_setup.md](docs/gcp_setup.md)**.
 
 ---
 
@@ -231,21 +284,31 @@ curl -X POST http://localhost:8000/api/v1/chat \
 
 ```bash
 # From the benefits-assistant directory
-pytest -v
+.venv/bin/pytest -v
 ```
 
-All tests run with `USE_GEMINI=false` — no external API calls, no credentials required. The test suite is fully deterministic.
+**125 tests across 10 files — all deterministic, no external API calls, no credentials required.**
+
+All tests run with `USE_GEMINI=false` and `USE_AGENT_SEARCH=false`. Google Cloud SDK calls are fully mocked where needed. The test suite covers:
+
+- API authentication and authorization
+- LangGraph workflow routing and state management
+- Payroll and policy specialist responses
+- Deterministic guardrails (cross-employee, PII masking, citation enforcement)
+- `AgentSearchRetriever` unit tests (init validation, search logic, result parsing)
+- Retriever factory (singleton lifecycle, fallback behavior)
+- Full HTTP pipeline integration tests with a mocked Agent Search backend
 
 ```bash
-# With coverage (install pytest-cov separately if needed)
-pytest -v --tb=short
+# Short traceback output
+.venv/bin/pytest -v --tb=short
 ```
 
 ---
 
 ## Mock Authentication Explanation
 
-**Phase 1 uses a development-only authentication mechanism.**
+**This project uses a development-only authentication mechanism.**
 
 The `X-Employee-ID` HTTP header simulates an authenticated identity. This is:
 
@@ -254,7 +317,7 @@ The `X-Employee-ID` HTTP header simulates an authenticated identity. This is:
 - Not cryptographically verified
 - Not audited
 
-**Security properties Phase 1 does provide:**
+**Security properties the current implementation provides:**
 
 - A missing or blank header returns HTTP 401
 - The employee ID from the header is the ONLY source of identity used by the agent
@@ -266,7 +329,7 @@ Replace `_extract_employee_id()` in `app/api/routes.py` with IAP principal extra
 
 ---
 
-## Security Limitations (Phase 1)
+## Security Limitations
 
 - Authentication via HTTP header is not secure for public-facing deployments
 - Mock data is stored as plain JSON — Phase 3 will use Cloud SQL or Firestore with IAM
@@ -298,27 +361,34 @@ benefits-assistant/
 │   ├── repositories/
 │   │   └── employee_repository.py  Mock employee data access
 │   ├── services/
-│   │   └── policy_retrieval.py     Local keyword retrieval (Phase 1)
+│   │   ├── policy_retrieval.py     PolicyRetriever ABC + LocalKeywordRetriever + factory
+│   │   └── agent_search_retriever.py  AgentSearchRetriever (Phase 2)
 │   ├── tools/
 │   │   ├── payroll_tools.py  Mocked payroll tool functions
-│   │   └── policy_tools.py   Policy search tool
+│   │   └── policy_tools.py   Policy search tool (backend-agnostic)
 │   ├── observability/
-│   │   ├── logging.py        Structured logging helpers
-│   │   └── metrics.py        Metrics abstraction (logs → Cloud Monitoring in Phase 4)
-│   ├── config.py             Centralised settings
+│   │   └── logging.py        Structured logging helpers
+│   ├── config.py             Centralised settings (includes USE_AGENT_SEARCH)
 │   └── main.py               FastAPI application
 ├── data/
-│   ├── policies/             HR policy Markdown documents
+│   ├── policies/             HR policy Markdown documents (5 files)
 │   └── mock/
 │       └── employees.json    Fictional employee data (masked)
+├── docs/
+│   └── gcp_setup.md          Step-by-step Agent Search setup guide (Phase 2)
+├── scripts/
+│   └── ingest_policies.py    Upload policy documents to Agent Search data store
 ├── tests/
-│   ├── conftest.py           Fixtures, provider reset
+│   ├── conftest.py           Fixtures, singleton resets (retriever + model provider)
 │   ├── test_health.py
 │   ├── test_auth.py
 │   ├── test_payroll.py
 │   ├── test_policy.py
 │   ├── test_guardrails.py
-│   └── test_graph.py
+│   ├── test_graph.py
+│   ├── test_agent_search_retriever.py  AgentSearchRetriever unit tests
+│   ├── test_retriever_factory.py       Factory and singleton lifecycle tests
+│   └── test_agent_search_integration.py  Full HTTP pipeline integration tests
 ├── .env.example
 ├── pyproject.toml
 └── README.md
@@ -340,12 +410,14 @@ benefits-assistant/
 
 ## Planned Future Phases
 
-### Phase 2 — Production Retrieval
-- Replace `LocalKeywordRetriever` with Vertex AI Search, Agent Search, or RAG Engine
-- Cloud Storage ingestion of policy documents
-- Semantic chunking and metadata tagging
-- Grounded citations with source references
-- Retrieval evaluation metrics
+### Phase 2 — Production Retrieval ✓ Implemented
+- `AgentSearchRetriever` backed by Google Cloud Agent Search (Discovery Engine)
+- Policy document ingestion script with dry-run mode
+- Feature flag (`USE_AGENT_SEARCH`) with automatic local fallback
+- 125 tests covering unit, factory, and full HTTP pipeline integration
+- GCP setup guide in `docs/gcp_setup.md`
+
+> **Note:** The code and tests are complete. Connecting to a live data store requires manual GCP setup (see [`docs/gcp_setup.md`](docs/gcp_setup.md)). No real Google Cloud call has been made as part of this implementation.
 
 ### Phase 3 — Production Authentication and Data
 - IAP or verified identity token authentication
@@ -373,13 +445,13 @@ benefits-assistant/
 
 ## What Is Not Production-Ready
 
-This is Phase 1 only. The following are explicitly not production-ready:
+The following are explicitly not production-ready in the current implementation:
 
 | Item | Status | Production replacement |
 |---|---|---|
 | Authentication | Dev-only header | IAP / identity tokens (Phase 3) |
 | Employee data | JSON mock file | Cloud SQL / Firestore (Phase 3) |
-| Policy retrieval | Local keyword matching | Vertex AI Search (Phase 2) |
+| Policy retrieval | Local keyword (default) or Agent Search (opt-in, requires GCP setup) | Fully semantic RAG with evaluation (Phase 3+) |
 | Checkpointer | In-memory (MemorySaver) | PostgresSaver / RedisSaver (Phase 3) |
 | Audit logging | Structured stdout | Cloud Logging sink (Phase 4) |
 | Secrets | Environment variables | Secret Manager (Phase 3) |
