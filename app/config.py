@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     GOOGLE_CLOUD_PROJECT: str = ""
     GOOGLE_CLOUD_LOCATION: str = "us-central1"
 
+    # Agent Search (Discovery Engine) — Phase 2 retrieval
+    USE_AGENT_SEARCH: bool = False
+    AGENT_SEARCH_PROJECT: str = ""
+    AGENT_SEARCH_ENGINE_ID: str = ""
+    AGENT_SEARCH_LOCATION: str = "global"
+
     model_config = {"env_file": ".env", "extra": "ignore"}
 
     @property
