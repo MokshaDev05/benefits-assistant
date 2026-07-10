@@ -1,12 +1,19 @@
 """
-Phase 1 local policy retrieval using keyword scoring.
+Policy retrieval service — Phase 1 (local keyword) and Phase 2 (Agent Search).
 
-THIS IS NOT Vertex AI Search or RAG Engine.
-It is a development-only local implementation that reads Markdown files from
-data/policies/ and scores them against the query using simple term frequency.
+Phase 1 — LocalKeywordRetriever (default, USE_AGENT_SEARCH=false):
+  Reads *.md files from data/policies/ at startup and scores them against
+  queries using simple term frequency.  No external dependencies.
 
-In Phase 2, replace LocalKeywordRetriever with a VertexAISearchRetriever
-that implements the same PolicyRetriever interface.  No call sites change.
+Phase 2 — AgentSearchRetriever (opt-in, USE_AGENT_SEARCH=true):
+  Delegates to Google Cloud Agent Search (Discovery Engine) for semantic
+  retrieval with extractive answers.  Requires AGENT_SEARCH_PROJECT and
+  AGENT_SEARCH_ENGINE_ID to be set.  Falls back to LocalKeywordRetriever
+  automatically if the retriever cannot be initialised.
+
+Call sites (search_hr_policies, HealthResponse, etc.) are unchanged across
+both phases — they only call get_policy_retriever() and use PolicyRetriever's
+interface.
 """
 from __future__ import annotations
 
@@ -15,6 +22,8 @@ import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
+
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +175,46 @@ _retriever: PolicyRetriever | None = None
 
 
 def get_policy_retriever() -> PolicyRetriever:
+    """
+    Return the configured policy retriever, creating it on first call.
+
+    Selection logic:
+      USE_AGENT_SEARCH=false (default) → LocalKeywordRetriever
+      USE_AGENT_SEARCH=true            → AgentSearchRetriever
+                                         (falls back to LocalKeywordRetriever
+                                          if init fails or config is incomplete)
+    """
     global _retriever
-    if _retriever is None:
+    if _retriever is not None:
+        return _retriever
+
+    if settings.USE_AGENT_SEARCH:
+        try:
+            # Lazy import avoids circular dependency:
+            # agent_search_retriever → policy_retrieval (for ABC / dataclass)
+            from app.services.agent_search_retriever import AgentSearchRetriever
+
+            _retriever = AgentSearchRetriever()
+            logger.info(
+                "get_policy_retriever: using AgentSearchRetriever "
+                "(engine=%s location=%s)",
+                settings.AGENT_SEARCH_ENGINE_ID,
+                settings.AGENT_SEARCH_LOCATION,
+            )
+        except Exception as exc:
+            logger.warning(
+                "AgentSearchRetriever could not be initialised (%s); "
+                "falling back to LocalKeywordRetriever.",
+                exc,
+            )
+            _retriever = LocalKeywordRetriever()
+    else:
         _retriever = LocalKeywordRetriever()
+
     return _retriever
+
+
+def reset_retriever() -> None:
+    """Reset the cached retriever singleton.  Used in tests for isolation."""
+    global _retriever
+    _retriever = None
