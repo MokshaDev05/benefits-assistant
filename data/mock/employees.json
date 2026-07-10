@@ -1,0 +1,91 @@
+{
+  "_note": "DEMONSTRATION DATA ONLY. All employees, banks, and account numbers are entirely fictional. No real personal data.",
+  "employees": [
+    {
+      "id": "EMP-001",
+      "name": "Alex Rivera",
+      "department": "Engineering",
+      "title": "Senior Software Engineer",
+      "hire_date": "2021-03-15",
+      "direct_deposit": {
+        "accounts": [
+          {
+            "bank_name": "Sunrise Federal Credit Union",
+            "account_type": "checking",
+            "last_four": "4821",
+            "routing_display": "****2847",
+            "allocation_percent": 100,
+            "status": "active"
+          }
+        ]
+      },
+      "payroll": {
+        "pay_schedule": "bi-weekly",
+        "next_pay_date": "2026-07-18",
+        "last_pay_date": "2026-07-04",
+        "last_pay_status": "processed",
+        "last_net_display": "$3,847.00"
+      }
+    },
+    {
+      "id": "EMP-002",
+      "name": "Jordan Kim",
+      "department": "Finance",
+      "title": "Financial Analyst",
+      "hire_date": "2019-08-01",
+      "direct_deposit": {
+        "accounts": [
+          {
+            "bank_name": "Harbor Valley Bank",
+            "account_type": "checking",
+            "last_four": "3302",
+            "routing_display": "****7291",
+            "allocation_percent": 80,
+            "status": "active"
+          },
+          {
+            "bank_name": "TrueNorth Savings",
+            "account_type": "savings",
+            "last_four": "9147",
+            "routing_display": "****5538",
+            "allocation_percent": 20,
+            "status": "active"
+          }
+        ]
+      },
+      "payroll": {
+        "pay_schedule": "bi-weekly",
+        "next_pay_date": "2026-07-18",
+        "last_pay_date": "2026-07-04",
+        "last_pay_status": "processed",
+        "last_net_display": "$4,210.00"
+      }
+    },
+    {
+      "id": "EMP-003",
+      "name": "Morgan Chen",
+      "department": "Marketing",
+      "title": "Marketing Manager",
+      "hire_date": "2022-01-10",
+      "direct_deposit": {
+        "accounts": [
+          {
+            "bank_name": "Clearwater Community Bank",
+            "account_type": "checking",
+            "last_four": "7653",
+            "routing_display": "****4412",
+            "allocation_percent": 100,
+            "status": "pending_change"
+          }
+        ]
+      },
+      "payroll": {
+        "pay_schedule": "bi-weekly",
+        "next_pay_date": "2026-07-18",
+        "last_pay_date": "2026-07-04",
+        "last_pay_status": "delayed",
+        "last_net_display": "$2,960.00"
+      }
+    }
+  ]
+}
